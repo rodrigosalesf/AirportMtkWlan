@@ -40,6 +40,7 @@ constexpr int kIOReturnSuccess=0, kIOReturnTimeout=-1, kMillisecondScale=1;
 #define OSSwapLittleToHostInt16(x) (x)
 #define OSSwapBigToHostInt16(x) __builtin_bswap16(x)
 uint64_t now;
+void IOSleep(unsigned ms) { now += ms * 1000000ULL; }
 void clock_interval_to_deadline(unsigned ms,int,uint64_t *out) { *out=now+ms*1000000ULL; }
 void clock_get_uptime(uint64_t *out) { *out=now; }
 void absolutetime_to_nanoseconds(uint64_t value,uint64_t *out) { *out=value; }
@@ -85,9 +86,11 @@ struct BtMtk {
     int fwFailBefore = 0, enableFailBefore = 0, verifyFailBefore = 0;
     bool resetSucceeds = true;
     bool mockSetupFlow = false;
+    bool m_checkHandoff = false;
+    u32 testId = 0x7922;
     bool readDeviceId(u32 reg, u32 *val) {
         if (reg == 0x80000008) { *val = 0x8a00; return true; }
-        if (reg == MTK_BT_READ_DEV_ID) { *val = 0x7922; return true; }
+        if (reg == MTK_BT_READ_DEV_ID) { *val = testId; return true; }
         if (reg == 0x80021004) { *val = 0x00000000; return true; }
         if (reg == 0x70010020) { *val = 0x00000000; return true; }
         return false;
@@ -169,6 +172,37 @@ int main() {
           case 5:usb.readResult=-2;break;
         }
         BtMtk bt{&usb};assert(!bt.enableBluetoothProtocol(true));++cases;
+    }
+    for (unsigned fault=0; fault<6; ++fault) {
+        auto usb=ready();
+        BtMtk bt{&usb};
+        bt.m_checkHandoff = fault!=5;
+        bt.m_devId = fault==4 ? 0x7922 : 0x7961;
+        if (fault!=2) usb.events[1][7]=1;
+        if (fault<3) usb.events.push_back(usb.events[1]);
+        if (fault==1) usb.events.back()[7]=2;
+        assert(bt.verifyHciController()==(fault==0 || fault>=4));
+        assert(usb.sent.size()==(fault<4 ? 4 : 3));
+        assert((now>=120000000)==(fault<4));
+        ++cases;
+    }
+    for (bool persistent : {false, true}) {
+        auto usb=ready();
+        usb.wmt={0xe4,5,2,6,1,0,0};
+        usb.events[1][7]=1;
+        auto good=usb.events[1];
+        auto bad=good; bad[7]=2;
+        usb.events.push_back(bad);
+        usb.events.push_back(complete(0x0c03,1));
+        usb.events.push_back(good);
+        usb.events.push_back(complete(0x1009,7));
+        usb.events.push_back(persistent ? bad : good);
+        BtMtk bt{&usb};
+        bt.m_checkHandoff=true;
+        bt.testId=0x7961;
+        assert(bt.setupUsb()==!persistent);
+        assert(bt.resetCalls==1 && bt.fwSetupCalls==2 && usb.events.empty());
+        ++cases;
     }
     // Production setupUsb() + setup79xxOnce() bounded subsystem-reset recovery tests.
     {

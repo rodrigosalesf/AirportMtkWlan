@@ -21,6 +21,9 @@ bool BtMtk::initWithDevice(IOService *client, IOUSBHostDevice *dev)
         return false;
     }
 
+    const auto *descriptor = dev->getDeviceDescriptor();
+    m_checkHandoff = descriptor && USBToHost16(descriptor->idVendor) == 0x04ca &&
+                     USBToHost16(descriptor->idProduct) == 0x3802;
     m_pUSBDeviceController = new USBDeviceController();
     if (!m_pUSBDeviceController || !m_pUSBDeviceController->init(client, dev)) {
         return false;
@@ -446,18 +449,25 @@ bool BtMtk::verifyHciController()
     // WMT uses vendor control-IN events; macOS needs ordinary interrupt-IN
     // Command Complete events. Consume our replies before releasing the USB
     // interface so that bluetoothd starts with an empty command queue.
-    const u16 opcodes[] = {HCI_OP_RESET, HCI_OP_READ_LOCAL_VERSION, HCI_OP_READ_BD_ADDR};
-    const u8 replySizes[] = {1, 9, 7}; // Includes the HCI status byte.
-    for (unsigned i = 0; i < sizeof(opcodes) / sizeof(opcodes[0]); ++i) {
+    const u16 opcodes[] = {HCI_OP_RESET, HCI_OP_READ_LOCAL_VERSION, HCI_OP_READ_BD_ADDR, HCI_OP_READ_LOCAL_VERSION};
+    const u8 replySizes[] = {1, 9, 7, 9}; // Includes the HCI status byte.
+    // Check that EP0 and interrupt-IN still work after the initial replies.
+    // The setup caller owns the single recovery attempt. Never reset here.
+    const bool check = m_checkHandoff && m_devId == 0x7961;
+    u8 version[8] {};
+    for (unsigned i = 0; i < (check ? 4u : 3u); ++i) {
+        const u32 timeout = i == 3 ? 500u : HCI_CMD_TIMEOUT;
+        if (i == 3)
+            IOSleep(120);
         HciCommandHdr command {};
         command.opcode = OSSwapHostToLittleInt16(opcodes[i]);
-        IOReturn result = m_pUSBDeviceController->sendHCIRequest(&command, HCI_CMD_TIMEOUT);
+        IOReturn result = m_pUSBDeviceController->sendHCIRequest(&command, timeout);
         if (result != kIOReturnSuccess) {
             XYLog("HCI handoff command 0x%04x failed: 0x%x\n", opcodes[i], result);
             return false;
         }
         uint64_t deadline = 0;
-        clock_interval_to_deadline(HCI_CMD_TIMEOUT, kMillisecondScale, &deadline);
+        clock_interval_to_deadline(timeout, kMillisecondScale, &deadline);
         for (;;) {
             uint64_t now = 0, remaining = 0;
             clock_get_uptime(&now);
@@ -483,6 +493,17 @@ bool BtMtk::verifyHciController()
                 OSSwapLittleToHostInt16(reply->opcode) != opcodes[i] || reply->data[0] != 0) {
                 XYLog("Invalid HCI handoff completion for 0x%04x\n", opcodes[i]);
                 return false;
+            }
+            if (i == 1 && check)
+                memcpy(version, reply->data + 1, sizeof(version));
+            if (i == 3) {
+                const u8 *v = reply->data + 1;
+                // HCI revision and LMP subversion must not both be zero.
+                if (!(v[1] | v[2] | v[6] | v[7]) || memcmp(version, v, sizeof(version))) {
+                    XYLog("MT7921 HCI version unavailable or changed before handoff\n");
+                    return false;
+                }
+                XYLog("MT7921 delayed HCI check passed\n");
             }
             if (opcodes[i] == HCI_OP_READ_BD_ADDR) {
                 u8 any = 0, all = 0xff;

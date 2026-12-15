@@ -162,6 +162,7 @@ private:
 
 private:
     USBDeviceController *m_pUSBDeviceController {nullptr};
+    bool m_checkHandoff {false};
     u32 m_devId {0};
     u32 m_fwVersion {0};
     u32 m_fwFlavor {0};
