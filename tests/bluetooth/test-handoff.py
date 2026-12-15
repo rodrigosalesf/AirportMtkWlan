@@ -87,7 +87,7 @@ struct BtMtk {
     bool resetSucceeds = true;
     bool mockSetupFlow = false;
     bool m_checkHandoff = false;
-    u32 testId = 0x7922;
+    u32 testId = 0x7961;
     bool readDeviceId(u32 reg, u32 *val) {
         if (reg == 0x80000008) { *val = 0x8a00; return true; }
         if (reg == MTK_BT_READ_DEV_ID) { *val = testId; return true; }
@@ -204,6 +204,12 @@ int main() {
         assert(bt.resetCalls==1 && bt.fwSetupCalls==2 && usb.events.empty());
         ++cases;
     }
+    {
+        auto usb=ready(); BtMtk bt{&usb};
+        bt.testId=0x7922;
+        assert(!bt.setupUsb() && bt.fwSetupCalls==0 && bt.resetCalls==0);
+        ++cases;
+    }
     // Production setupUsb() + setup79xxOnce() bounded subsystem-reset recovery tests.
     {
         // Healthy boot / S3 wake: succeeds on first try without calling subsystemReset.
@@ -212,7 +218,7 @@ int main() {
         BtMtk bt{&usb};
         assert(bt.setupUsb());
         assert(bt.fwSetupCalls == 1 && bt.resetCalls == 0 && bt.uhwWriteCalls == 1);
-        assert(strcmp(bt.m_loadedFirmwareName, "BT_RAM_CODE_MT7922_1_1_hdr.bin") == 0);
+        assert(strcmp(bt.m_loadedFirmwareName, "BT_RAM_CODE_MT7961_1_1_hdr.bin") == 0);
         ++cases;
     }
     {

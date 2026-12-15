@@ -20,9 +20,13 @@ def extract_function(text: str, signature: str) -> str:
 
 
 def main() -> None:
-    # 1. Verify MtkBtIds exposes native + non-BAM lookup helper for target filtering.
+    # 1. Require the firmware driver’s physical-device match for both USB paths.
     assert "bool isKnownMtkBtUsbId(" in IDS
-    assert "isNativeBamUsbId(" in IDS
+    target = extract_function(SRC, "static bool isTargetMtkBtHostDevice(")
+    publish = extract_function(SRC, "static bool onUsbInterfacePublished(")
+    assert "kPhysicalMatch" in target and "FirmwareLoaded" not in target
+    assert "idVendor" not in target and "idProduct" not in target
+    assert publish.index("kPhysicalMatch") < publish.index("setUsbVidPidProperties")
 
     # 2. Verify no shared unlocked global writeHCIDescriptor remains and state lock exists.
     assert "writeHCIDescriptor" not in SRC, "Shared unlocked writeHCIDescriptor must not exist"

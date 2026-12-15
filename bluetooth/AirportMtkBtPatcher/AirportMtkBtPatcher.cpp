@@ -89,9 +89,9 @@ static void setUsbVidPidProperties(IOService *svc)
     svc->setProperty("idProduct", static_cast<uint64_t>(MtkBtIds::kBamMt7922Pid), 32);
 }
 
-// Remap non-listed MT7921 / MT7922 USB VID:PIDs in IORegistry to Apple's native
-// BAM-listed SRS_7922 ID (0x13D3:0x3568) AFTER AirportMtkBtFw has matched the
-// USB device and read hardware registers. This lets bluetoothd classify the chip
+// Present the selected MT7921 in IORegistry using Apple's native
+// BAM-listed SRS_7922 ID (0x13D3:0x3568) after AirportMtkBtFw has checked the
+// physical USB descriptor. This lets bluetoothd classify the chip
 // as native SRS_7922 instead of THIRD_PARTY_DONGLE (0), enabling Continuity
 // ExtAdv + AirDrop BLE random address matching.
 static bool onUsbInterfacePublished(void *target, void *refCon, IOService *newService, IONotifier *notifier)
@@ -99,7 +99,7 @@ static bool onUsbInterfacePublished(void *target, void *refCon, IOService *newSe
     if (!newService)
         return true;
     IOService *dev = newService->getProvider();
-    if (!dev)
+    if (!dev || dev->getProperty(MtkBtIds::kPhysicalMatch) != kOSBooleanTrue)
         return true;
 
     auto *vidObj = OSDynamicCast(OSNumber, dev->getProperty("idVendor"));
@@ -640,13 +640,7 @@ static bool isTargetMtkBtHostDevice(void *that)
     if (!that)
         return false;
     IOService *dev = static_cast<IOService *>(that);
-    if (dev->getProperty("FirmwareLoaded") == kOSBooleanTrue)
-        return true;
-    auto *vidObj = OSDynamicCast(OSNumber, dev->getProperty("idVendor"));
-    auto *pidObj = OSDynamicCast(OSNumber, dev->getProperty("idProduct"));
-    if (!vidObj || !pidObj)
-        return false;
-    return MtkBtIds::isKnownMtkBtUsbId(vidObj->unsigned32BitValue(), pidObj->unsigned32BitValue());
+    return dev->getProperty(MtkBtIds::kPhysicalMatch) == kOSBooleanTrue;
 }
 
 IOReturn CAirportMtkBtPatcher::newHostDeviceRequest(void *that, IOService *provider, StandardUSB::DeviceRequest &request, void *data, IOMemoryDescriptor *descriptor, unsigned int &length, IOUSBHostCompletion *completion, unsigned int timeout)

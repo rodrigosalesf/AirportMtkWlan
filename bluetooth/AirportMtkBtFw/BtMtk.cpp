@@ -102,7 +102,6 @@ bool BtMtk::setupUsb()
     XYLog("MediaTek dev_id=0x%04x fw_version=0x%08x fw_flavor=%u\n", devId, fwVersion, fwFlavor);
 
     switch (devId) {
-        case 0x7922:
         case 0x7961:
             if (!buildFirmwareName(fwname, sizeof(fwname), devId, fwVersion, fwFlavor)) {
                 return false;

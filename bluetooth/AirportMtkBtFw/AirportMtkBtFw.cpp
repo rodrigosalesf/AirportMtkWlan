@@ -8,6 +8,7 @@
 
 #include "BtMtk.h"
 
+#include "../AirportMtkBtPatcher/MtkBtIds.hpp"
 #include "AirportMtkBtFw.hpp"
 #include <libkern/libkern.h>
 #include <libkern/OSKextLib.h>
@@ -52,6 +53,13 @@ bool AirportMtkBtFw::start(IOService *provider)
         XYLog("Driver Start fail, not usb device\n");
         return false;
     }
+    // Check the physical descriptor again at start, before opening the device.
+    const auto *physical = m_pDevice->getDeviceDescriptor();
+    if (!physical || !MtkBtIds::isKnownMtkBtUsbId(USBToHost16(physical->idVendor),
+                                                 USBToHost16(physical->idProduct))) {
+        m_pDevice = nullptr;
+        return false;
+    }
     if (!super::start(provider)) {
         m_pDevice = nullptr;
         return false;
@@ -71,6 +79,9 @@ bool AirportMtkBtFw::start(IOService *provider)
         return false;
     }
 
+    // Scope the identity to this USB service. Re-enumeration creates a new
+    // service and requires a fresh descriptor check before setConfiguration.
+    m_pDevice->setProperty(MtkBtIds::kPhysicalMatch, true);
     m_pDevice->setProperty("FirmwareLoaded", false);
     m_pBTMtk = new BtMtk();
     if (!m_pBTMtk || !m_pBTMtk->initWithDevice(this, m_pDevice)) {
@@ -158,6 +169,10 @@ IOService *AirportMtkBtFw::probe(IOService *provider, SInt32 *score)
     }
     UInt16 vendorID = USBToHost16(descriptor->idVendor);
     UInt16 productID = USBToHost16(descriptor->idProduct);
+    if (!MtkBtIds::isKnownMtkBtUsbId(vendorID, productID)) {
+        m_pDevice = nullptr;
+        return nullptr;
+    }
     XYLog("name=%s, class=%s, vendorID=0x%04X, productID=0x%04X\n",
           m_pDevice->getName(), provider->metaClass->getClassName(), vendorID, productID);
     m_pDevice = NULL;
