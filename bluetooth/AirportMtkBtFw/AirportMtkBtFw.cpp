@@ -151,8 +151,13 @@ IOService *AirportMtkBtFw::probe(IOService *provider, SInt32 *score)
         XYLog("is not usb device\n");
         return NULL;
     }
-    UInt16 vendorID = USBToHost16(m_pDevice->getDeviceDescriptor()->idVendor);
-    UInt16 productID = USBToHost16(m_pDevice->getDeviceDescriptor()->idProduct);
+    const auto *descriptor = m_pDevice->getDeviceDescriptor();
+    if (!descriptor) {
+        m_pDevice = nullptr;
+        return nullptr;
+    }
+    UInt16 vendorID = USBToHost16(descriptor->idVendor);
+    UInt16 productID = USBToHost16(descriptor->idProduct);
     XYLog("name=%s, class=%s, vendorID=0x%04X, productID=0x%04X\n",
           m_pDevice->getName(), provider->metaClass->getClassName(), vendorID, productID);
     m_pDevice = NULL;

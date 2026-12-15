@@ -7,6 +7,7 @@
 //
 
 #include "USBDeviceController.hpp"
+#include "../../include/Mt7921Recovery.hpp"
 #include "Log.h"
 #include "Hci.h"
 #include <kern/clock.h>
@@ -84,34 +85,43 @@ bool USBDeviceController::
 findInterface()
 {
     XYLog("%s\n", __PRETTY_FUNCTION__);
-    OSIterator* iterator = m_pDevice->getChildIterator(gIOServicePlane);
-    OSObject* candidate = NULL;
-    if (iterator == NULL) {
-        XYLog("can not create child iterator\n");
-        return false;
-    }
-    while((candidate = iterator->getNextObject()) != NULL) {
-        IOUSBHostInterface* interfaceCandidate = OSDynamicCast(IOUSBHostInterface, candidate);
-        if(interfaceCandidate != NULL && hasBluetoothHciEndpoints(interfaceCandidate)) {
-            const StandardUSB::InterfaceDescriptor *interfaceDescriptor = interfaceCandidate->getInterfaceDescriptor();
-            XYLog("Found interface number %u class=0x%02x subclass=0x%02x protocol=0x%02x\n",
-                  interfaceDescriptor->bInterfaceNumber,
-                  interfaceDescriptor->bInterfaceClass,
-                  interfaceDescriptor->bInterfaceSubClass,
-                  interfaceDescriptor->bInterfaceProtocol);
-            if (!m_pInterface || isBluetoothControlInterface(interfaceDescriptor)) {
-                OSSafeReleaseNULL(m_pInterface);
-                interfaceCandidate->retain();
-                m_pInterface = interfaceCandidate;
-            }
-            if (isBluetoothControlInterface(interfaceDescriptor)) {
-                XYLog("Selected Bluetooth control interface\n");
-                break;
+    const auto *descriptor = m_pDevice->getDeviceDescriptor();
+    if (!descriptor) return false;
+    const auto scan = [this]() -> bool {
+        OSIterator* iterator = m_pDevice->getChildIterator(gIOServicePlane);
+        OSObject* candidate = NULL;
+        if (iterator == NULL) {
+            XYLog("can not create child iterator\n");
+            return false;
+        }
+        while((candidate = iterator->getNextObject()) != NULL) {
+            IOUSBHostInterface* interfaceCandidate = OSDynamicCast(IOUSBHostInterface, candidate);
+            if(interfaceCandidate != NULL && hasBluetoothHciEndpoints(interfaceCandidate)) {
+                const StandardUSB::InterfaceDescriptor *interfaceDescriptor = interfaceCandidate->getInterfaceDescriptor();
+                if (!interfaceDescriptor) continue;
+                XYLog("Found interface number %u class=0x%02x subclass=0x%02x protocol=0x%02x\n",
+                      interfaceDescriptor->bInterfaceNumber,
+                      interfaceDescriptor->bInterfaceClass,
+                      interfaceDescriptor->bInterfaceSubClass,
+                      interfaceDescriptor->bInterfaceProtocol);
+                if (!m_pInterface || isBluetoothControlInterface(interfaceDescriptor)) {
+                    OSSafeReleaseNULL(m_pInterface);
+                    interfaceCandidate->retain();
+                    m_pInterface = interfaceCandidate;
+                }
+                if (isBluetoothControlInterface(interfaceDescriptor)) {
+                    XYLog("Selected Bluetooth control interface\n");
+                    break;
+                }
             }
         }
-    }
-    OSSafeReleaseNULL(iterator);
-    if (m_pInterface == NULL) {
+        OSSafeReleaseNULL(iterator);
+        return m_pInterface != nullptr;
+    };
+    if (!Mt7921Recovery::waitForHci(USBToHost16(descriptor->idVendor),
+        USBToHost16(descriptor->idProduct),
+        [this]() { return !m_pDevice->isInactive() && !m_pClient->isInactive(); },
+        scan, [](unsigned ms) { IOSleep(ms); })) {
         XYLog("can not find Bluetooth HCI interface\n");
         return false;
     }
@@ -163,7 +173,9 @@ initConfiguration()
 {
     XYLog("%s\n", __PRETTY_FUNCTION__);
     uint8_t configIndex = 0;
-    uint8_t configNum = m_pDevice->getDeviceDescriptor()->bNumConfigurations;
+    const auto *descriptor = m_pDevice->getDeviceDescriptor();
+    if (!descriptor) return false;
+    uint8_t configNum = descriptor->bNumConfigurations;
     if (configNum == 0) {
         XYLog("config num error (num: %d)\n", configNum);
         return false;

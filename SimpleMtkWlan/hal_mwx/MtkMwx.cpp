@@ -30,6 +30,7 @@
 
 #include <HAL/MtkPerf.hpp>
 #include "MtkMwx.hpp"
+#include "../../include/Mt7921Recovery.hpp"
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMapper.h>
 #include <HAL/MtkNvramHelper.hpp>
@@ -564,6 +565,7 @@ struct mwx_softc {
 	struct ieee80211com	sc_ic;
 
 	enum mwx_hw_type	sc_hwtype;
+	bool sc_mt7921_pci;
 	bool			sc_is_mt7920;	/* MT7921 code paths, MT7920 firmware */
 
 	struct mwx_queue	sc_txq;
@@ -4052,6 +4054,7 @@ mwx_attach(struct device *parent, struct device *self, void *aux)
 	    pa->pa_id, PCI_VENDOR(pa->pa_id), PCI_PRODUCT(pa->pa_id));
 	sc->sc_pc = pa->pa_pc;
 	sc->sc_tag = pa->pa_tag;
+	sc->sc_mt7921_pci = Mt7921Recovery::targetPci(PCI_VENDOR(pa->pa_id), PCI_PRODUCT(pa->pa_id));
 	sc->sc_dmat = pa->pa_dmat;
 	sc->sc_intr_mask = MT_INT_RX_DONE_ALL | MT_INT_TX_DONE_ALL |
 	    MT_INT_MCU_CMD;
@@ -12244,6 +12247,13 @@ mwx_sys_resume(struct mwx_softc *sc)
 
 	if (!sc->sc_sys_suspended && !sc->sc_suspended)
 		return 0;
+	// Keep suspend state intact on failure so the next wake can retry.
+	if (sc->sc_mt7921_pci && (!sc->sc_tag ||
+	    !Mt7921Recovery::ready(*sc->sc_tag, kIOPCIConfigCommand,
+	    kIOPCICommandMemorySpace, kIOPCICommandBusMaster))) {
+		MWX_DEV_LOG(sc, "MT7921 PCI command unavailable on wake\n");
+		return ENXIO;
+	}
 	mwx_pci_disable_aspm(sc, sc->sc_tag);
 	sc->sc_syspm_last_step = MWX_SYSPM_STEP_DRV_OWN;
 	rv = mwx_ensure_drv_own(sc, "sys_resume");
