@@ -96,7 +96,7 @@ findInterface()
         }
         while((candidate = iterator->getNextObject()) != NULL) {
             IOUSBHostInterface* interfaceCandidate = OSDynamicCast(IOUSBHostInterface, candidate);
-            if(interfaceCandidate != NULL && hasBluetoothHciEndpoints(interfaceCandidate)) {
+            if (interfaceCandidate && !interfaceCandidate->isInactive() && hasBluetoothHciEndpoints(interfaceCandidate)) {
                 const StandardUSB::InterfaceDescriptor *interfaceDescriptor = interfaceCandidate->getInterfaceDescriptor();
                 if (!interfaceDescriptor) continue;
                 XYLog("Found interface number %u class=0x%02x subclass=0x%02x protocol=0x%02x\n",
@@ -363,7 +363,20 @@ controlRequest(uint8_t bmRequestType, uint8_t bRequest, uint16_t wValue, uint16_
         .wLength = length
     };
     
-    return m_pDevice->deviceRequest(m_pClient, request, data, actualLength, timeout);
+    IOReturn status = m_pDevice->deviceRequest(m_pClient, request, data, actualLength, timeout);
+    // Only retry a timed-out, read-only chip register access. Never replay
+    // a firmware transfer, reset, HCI command or a partial transfer.
+    if (status == kIOReturnTimeout && actualLength == 0 && bRequest == 0x63 &&
+        bmRequestType == 0xc0 && length == 4 && !m_pDevice->isInactive()) {
+        IOSleep(40);
+        if (m_pDevice->isInactive() || m_pClient->isInactive() ||
+            !m_pDevice->isOpen(m_pClient))
+            return kIOReturnNoDevice;
+        status = m_pDevice->deviceRequest(m_pClient, request, data, actualLength, 500);
+    }
+    if (status == kIOReturnSuccess && (bmRequestType & 0x80) && actualLength != length)
+        return kIOReturnUnderrun;
+    return status;
 }
 
 IOReturn USBDeviceController::

@@ -137,7 +137,7 @@ def main() -> None:
 
     # 3. Verify Tahoe gating and interface remap consistency exist in production source.
     assert "getKernelVersion() >= KernelVersion::Tahoe && !gSkipMt7921Srs" in text
-    assert "ifVidObj" in text and "ifPidObj" in text
+    assert "newService->getProvider() == dev" in text and "presentSrs(newService)" in text
 
     # 4. On macOS Tahoe x86_64 host, verify all three patches match uniquely inside single 4KB pages
     #    of the live /usr/sbin/bluetoothd binary. Note: when AirportMtkBtPatcher is currently loaded,

@@ -648,6 +648,7 @@ bool BtMtk::subsystemReset(u32 devId)
     }
     if (!didReset) {
         XYLog("Timed out waiting for BT subsystem reset completion\n");
+        return false;
     }
 
     if (devId == 0x7922 && !uhwRegWrite(MTK_UDMA_INT_STA_BT, 0x000000FF)) {
@@ -659,7 +660,7 @@ bool BtMtk::subsystemReset(u32 devId)
         return false;
     }
 
-    return true;
+    return value == devId;
 }
 
 OSData *BtMtk::firmwareConvertion(OSData *originalFirmware)

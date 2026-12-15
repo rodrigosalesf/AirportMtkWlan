@@ -7,6 +7,7 @@
 //
 
 #include "BtMtk.h"
+#include <pexpert/pexpert.h>
 
 #include "../AirportMtkBtPatcher/MtkBtIds.hpp"
 #include "AirportMtkBtFw.hpp"
@@ -81,7 +82,18 @@ bool AirportMtkBtFw::start(IOService *provider)
 
     // Scope the identity to this USB service. Re-enumeration creates a new
     // service and requires a fresh descriptor check before setConfiguration.
-    m_pDevice->setProperty(MtkBtIds::kPhysicalMatch, true);
+    // Publish the verified parent before setConfiguration creates children.
+    // Keep the physical descriptor unchanged for the firmware loader.
+    int skip = 0;
+    const bool srs = version_major >= 25 &&
+        !PE_parse_boot_argn("-mtkbtno7921srs", &skip, sizeof(skip));
+    if (!m_pDevice->setProperty(MtkBtIds::kPhysicalMatch, true) ||
+        (srs && !MtkBtIds::presentSrs(m_pDevice))) {
+        cleanUp();
+        PMstop();
+        super::stop(provider);
+        return false;
+    }
     m_pDevice->setProperty("FirmwareLoaded", false);
     m_pBTMtk = new BtMtk();
     if (!m_pBTMtk || !m_pBTMtk->initWithDevice(this, m_pDevice)) {
@@ -104,8 +116,17 @@ bool AirportMtkBtFw::start(IOService *provider)
     m_pBTMtk->getFirmwareName(fwName, sizeof(fwName));
     // Publish firmware-ready properties before releasing exclusive ownership
     // so bluetoothd observes the final state as soon as it can open the device.
-    publishReg(true, fwName);
+    // Close firmware pipes before advertising readiness to bluetoothd.
+    // Keep the device open exclusively until the last property is published.
     OSSafeReleaseNULL(m_pBTMtk);
+    if (m_pDevice->isInactive() || (srs && !MtkBtIds::presentSrs(m_pDevice))) {
+        publishReg(false, nullptr);
+        cleanUp();
+        PMstop();
+        super::stop(provider);
+        return false;
+    }
+    publishReg(true, fwName);
     m_pDevice->close(this);
     m_pDevice = nullptr;
     return true;
@@ -113,7 +134,6 @@ bool AirportMtkBtFw::start(IOService *provider)
 
 void AirportMtkBtFw::publishReg(bool isSucceed, const char *fwName)
 {
-    m_pDevice->setProperty("FirmwareLoaded", isSucceed);
     if (isSucceed && fwName) {
         OSString *fwNameString = OSString::withCString(fwName);
         if (fwNameString) {
@@ -124,6 +144,7 @@ void AirportMtkBtFw::publishReg(bool isSucceed, const char *fwName)
     if (isSucceed && version_major >= 21) {
         m_pDevice->setName("Bluetooth USB Host Controller");
     }
+    m_pDevice->setProperty("FirmwareLoaded", isSucceed);
 }
 
 void AirportMtkBtFw::cleanUp()

@@ -26,7 +26,7 @@ def main() -> None:
     publish = extract_function(SRC, "static bool onUsbInterfacePublished(")
     assert "kPhysicalMatch" in target and "FirmwareLoaded" not in target
     assert "idVendor" not in target and "idProduct" not in target
-    assert publish.index("kPhysicalMatch") < publish.index("setUsbVidPidProperties")
+    assert publish.index("kPhysicalMatch") < publish.index("presentSrs")
 
     # 2. Verify no shared unlocked global writeHCIDescriptor remains and state lock exists.
     assert "writeHCIDescriptor" not in SRC, "Shared unlocked writeHCIDescriptor must not exist"

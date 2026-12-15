@@ -81,25 +81,15 @@ static IONotifier *gUsbIfNotifier = nullptr;
 static bool gSkipMt7921Srs = false;
 static IOLock *gHciStateLock = nullptr;
 
-static void setUsbVidPidProperties(IOService *svc)
-{
-    if (!svc)
-        return;
-    svc->setProperty("idVendor", static_cast<uint64_t>(MtkBtIds::kBamMt7922Vid), 32);
-    svc->setProperty("idProduct", static_cast<uint64_t>(MtkBtIds::kBamMt7922Pid), 32);
-}
-
-// Present the selected MT7921 in IORegistry using Apple's native
-// BAM-listed SRS_7922 ID (0x13D3:0x3568) after AirportMtkBtFw has checked the
-// physical USB descriptor. This lets bluetoothd classify the chip
-// as native SRS_7922 instead of THIRD_PARTY_DONGLE (0), enabling Continuity
-// ExtAdv + AirDrop BLE random address matching.
 static bool onUsbInterfacePublished(void *target, void *refCon, IOService *newService, IONotifier *notifier)
 {
     if (!newService)
         return true;
     IOService *dev = newService->getProvider();
-    if (!dev || dev->getProperty(MtkBtIds::kPhysicalMatch) != kOSBooleanTrue)
+    if (!dev || dev->isInactive())
+        return true;
+    const bool marked = dev->getProperty(MtkBtIds::kPhysicalMatch) == kOSBooleanTrue;
+    if (!marked)
         return true;
 
     auto *vidObj = OSDynamicCast(OSNumber, dev->getProperty("idVendor"));
@@ -109,21 +99,14 @@ static bool onUsbInterfacePublished(void *target, void *refCon, IOService *newSe
 
     uint32_t vid = vidObj->unsigned32BitValue();
     uint32_t pid = pidObj->unsigned32BitValue();
-    if (MtkBtIds::shouldRemapBamUsbId(vid, pid, !gSkipMt7921Srs)) {
-        setUsbVidPidProperties(dev);
-        setUsbVidPidProperties(newService);
-        SYSLOG(DRV_NAME, "[BAM] Remapped IORegistry 0x%04x:0x%04x -> 0x%04x:0x%04x on %s",
-               vid, pid, MtkBtIds::kBamMt7922Vid, MtkBtIds::kBamMt7922Pid, dev->getName());
-    } else {
-        auto *ifVidObj = OSDynamicCast(OSNumber, newService->getProperty("idVendor"));
-        auto *ifPidObj = OSDynamicCast(OSNumber, newService->getProperty("idProduct"));
-        if (ifVidObj && ifPidObj &&
-            MtkBtIds::shouldRemapBamUsbId(ifVidObj->unsigned32BitValue(),
-                                          ifPidObj->unsigned32BitValue(),
-                                          !gSkipMt7921Srs)) {
-            setUsbVidPidProperties(newService);
-        }
-    }
+    if (!MtkBtIds::eligible(marked, !gSkipMt7921Srs, vid, pid))
+        return true;
+    if (MtkBtIds::isKnownMtkBtUsbId(vid, pid) && !MtkBtIds::presentSrs(dev))
+        return true;
+    // The child belongs to this verified device even when its ID properties
+    // have not yet been published or still contain an earlier pair.
+    if (newService->getProvider() == dev && !MtkBtIds::presentSrs(newService))
+        SYSLOG(DRV_NAME, "MT7921 USB interface unavailable during publication");
     return true;
 }
 
